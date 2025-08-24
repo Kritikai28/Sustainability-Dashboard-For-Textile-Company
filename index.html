@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sustainability Dashboard — Textile Company (Demo)</title>
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <div class="header">
+    <div class="title">Sustainability Dashboard — Textile Company (Demo)</div>
+    <div class="filters">
+      <input id="from" class="date" type="date">
+      <input id="to" class="date" type="date">
+      <select id="unit" class="select"><option value="">All Units</option></select>
+      <select id="dept" class="select"><option value="">All Departments</option></select>
+      <select id="machine" class="select"><option value="">All Machines</option></select>
+      <select id="shift" class="select"><option value="">All Shifts</option></select>
+      <button id="refresh" class="btn">Refresh</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <h3>Alerts & Notifications</h3>
+      <div id="alerts"></div>
+      <div class="alert ok">
+        <strong>All systems normal</strong><br>
+        No high-priority alerts.
+      </div>
+      <h3 style="margin-top:18px;">Export & Reports</h3>
+      <button class="btn" id="exportCsv">Export Current View (CSV)</button>
+      <p style="font-size:12px;opacity:.8;margin-top:8px">Tip: Use the filters above to tailor the export.</p>
+    </aside>
+
+    <main class="main">
+      <section class="kpis">
+        <div class="card tile" data-metric="overall">
+          <h4>Overall Performance</h4>
+          <div class="value"><span id="overallScore">—</span> <span class="badge" id="overallStatus">Calculating…</span></div>
+          <svg id="overallSpark" class="spark" viewBox="0 0 100 30"></svg>
+        </div>
+        <div class="card tile" data-metric="energy">
+          <h4>Energy (kWh)</h4>
+          <div class="value"><span id="energyVal">—</span> <span class="badge" id="energyStatus">—</span></div>
+          <svg id="energySpark" class="spark" viewBox="0 0 100 30"></svg>
+        </div>
+        <div class="card tile" data-metric="water">
+          <h4>Water (kL)</h4>
+          <div class="value"><span id="waterVal">—</span> <span class="badge" id="waterStatus">—</span></div>
+          <svg id="waterSpark" class="spark" viewBox="0 0 100 30"></svg>
+        </div>
+        <div class="card tile" data-metric="waste">
+          <h4>Waste (kg)</h4>
+          <div class="value"><span id="wasteVal">—</span> <span class="badge" id="wasteStatus">—</span></div>
+          <svg id="wasteSpark" class="spark" viewBox="0 0 100 30"></svg>
+        </div>
+        <div class="card tile" data-metric="emissions">
+          <h4>Emissions (kgCO₂e)</h4>
+          <div class="value"><span id="emissionsVal">—</span> <span class="badge" id="emissionsStatus">—</span></div>
+          <svg id="emissionsSpark" class="spark" viewBox="0 0 100 30"></svg>
+        </div>
+      </section>
+
+      <section class="card section">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3>Trends & Comparisons</h3>
+          <div class="switcher">
+            <button data-chart="line" class="active">Line</button>
+            <button data-chart="bar">Bar</button>
+            <button data-chart="heat">Heatmap</button>
+          </div>
+        </div>
+        <div id="chartArea" style="height:320px;background:#0f1733;border:1px solid #243060;border-radius:12px;padding:10px;"></div>
+      </section>
+
+      <section class="grid-2">
+        <div class="card section">
+          <h3>Hotspots (by Unit / Department / Shift)</h3>
+          <div id="hotspots" style="height:260px"></div>
+        </div>
+        <div class="card section">
+          <h3>Goal Progress</h3>
+          <div>
+            <div style="display:flex; justify-content:space-between"><span>Energy Reduction</span><span id="goalEnergyText">—</span></div>
+            <div class="progress"><div id="goalEnergy" style="width:0%"></div></div>
+          </div>
+          <div style="margin-top:10px">
+            <div style="display:flex; justify-content:space-between"><span>Water Reduction</span><span id="goalWaterText">—</span></div>
+            <div class="progress"><div id="goalWater" style="width:0%"></div></div>
+          </div>
+          <div style="margin-top:10px">
+            <div style="display:flex; justify-content:space-between"><span>Waste Reduction</span><span id="goalWasteText">—</span></div>
+            <div class="progress"><div id="goalWaste" style="width:0%"></div></div>
+          </div>
+          <div style="margin-top:10px">
+            <div style="display:flex; justify-content:space-between"><span>Emissions Reduction</span><span id="goalEmissionsText">—</span></div>
+            <div class="progress"><div id="goalEmissions" style="width:0%"></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card section">
+        <h3>Recent Records (filtered)</h3>
+        <table class="table" id="table"></table>
+      </section>
+    </main>
+  </div>
+
+  <div class="footer">
+    Demo features: filters, KPI tiles, sparklines, alerts, trend/compare views (line/bar/heatmap), hotspots, goal progress, table, export CSV, and click-to-explore (open dev console for logs).
+  </div>
+
+<script>
+// ------------------ Utility ------------------
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+function fmt(n){ return n.toLocaleString(); }
+function percentile(arr, p){
+  if(arr.length===0) return 0;
+  const a=[...arr].sort((x,y)=>x-y);
+  const i=Math.floor((p/100)*(a.length-1));
+  return a[i];
+}
+function sparkline(svg, values){
+  const w=100, h=30, pad=2;
+  svg.innerHTML="";
+  if(values.length<2){ return; }
+  const min = Math.min(...values), max = Math.max(...values);
+  const norm = values.map((v,i)=>{
+    const x = pad + (i/(values.length-1))*(w-2*pad);
+    const y = h - pad - ( (v-min)/(max-min||1) )*(h-2*pad);
+    return [x,y];
+  });
+  const d = "M " + norm.map(([x,y])=>x.toFixed(2)+" "+y.toFixed(2)).join(" L ");
+  const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+  path.setAttribute("d", d);
+  path.setAttribute("fill","none");
+  path.setAttribute("stroke","currentColor");
+  path.setAttribute("stroke-width","1.5");
+  svg.appendChild(path);
+}
+// basic bar/line/heatmap using SVG
+function drawLineChart(el, series){
+  const w = el.clientWidth, h = el.clientHeight;
+  el.innerHTML = "";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  el.appendChild(svg);
+  const allY = series.flatMap(s=>s.values.map(v=>v.y));
+  const minY = Math.min(...allY), maxY = Math.max(...allY);
+  series.forEach((s,idx)=>{
+    const d = s.values.map((v,i)=>{
+      const x = (i/(s.values.length-1))*(w-40) + 30;
+      const y = h-30 - ((v.y-minY)/(maxY-minY||1))*(h-60);
+      return `${i===0?"M":"L"} ${x.toFixed(1)} ${y.toFixed(1)}`;
+    }).join(" ");
+    const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill","none");
+    path.setAttribute("stroke","white");
+    path.setAttribute("stroke-width","2");
+    svg.appendChild(path);
+  });
+}
+function drawBarChart(el, categories){
+  const w = el.clientWidth, h = el.clientHeight;
+  el.innerHTML = "";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  el.appendChild(svg);
+  const maxVal = Math.max(...categories.map(c=>c.value),1);
+  const barW = (w-60)/categories.length;
+  categories.forEach((c,i)=>{
+    const x = 40 + i*barW;
+    const bh = ((c.value/maxVal)*(h-60));
+    const y = h-30 - bh;
+    const rect = document.createElementNS("http://www.w3.org/2000/svg","rect");
+    rect.setAttribute("x", x);
+    rect.setAttribute("y", y);
+    rect.setAttribute("width", barW*0.8);
+    rect.setAttribute("height", bh);
+    rect.setAttribute("fill", "white");
+    svg.appendChild(rect);
+    const label = document.createElementNS("http://www.w3.org/2000/svg","text");
+    label.setAttribute("x", x + barW*0.4);
+    label.setAttribute("y", h-10);
+    label.setAttribute("text-anchor","middle");
+    label.setAttribute("font-size","12");
+    label.setAttribute("fill","#c8d2ff");
+    label.textContent = c.name;
+    svg.appendChild(label);
+  });
+}
+function drawHeatmap(el, matrix, rows, cols){
+  const w = el.clientWidth, h = el.clientHeight;
+  el.innerHTML = "";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  el.appendChild(svg);
+  const cellW = (w-60)/cols.length;
+  const cellH = (h-60)/rows.length;
+  const maxVal = Math.max(...matrix.flat());
+  rows.forEach((r,ri)=>{
+    cols.forEach((c,ci)=>{
+      const v = matrix[ri][ci] || 0;
+      const intensity = maxVal ? (v/maxVal) : 0;
+      const rect = document.createElementNS("http://www.w3.org/2000/svg","rect");
+      rect.setAttribute("x", 40 + ci*cellW);
+      rect.setAttribute("y", 20 + ri*cellH);
+      rect.setAttribute("width", cellW-4);
+      rect.setAttribute("height", cellH-4);
+      rect.setAttribute("fill", `rgba(255,255,255,${0.2 + 0.7*intensity})`);
+      svg.appendChild(rect);
+    });
+  });
+  rows.forEach((r,ri)=>{
+    const t = document.createElementNS("http://www.w3.org/2000/svg","text");
+    t.setAttribute("x", 10);
+    t.setAttribute("y", 20 + ri*cellH + cellH/2);
+    t.setAttribute("fill","#c8d2ff");
+    t.setAttribute("font-size","12");
+    t.textContent = r;
+    svg.appendChild(t);
+  });
+  cols.forEach((c,ci)=>{
+    const t = document.createElementNS("http://www.w3.org/2000/svg","text");
+    t.setAttribute("x", 40 + ci*cellW + cellW/2);
+    t.setAttribute("y", h-10);
+    t.setAttribute("text-anchor","middle");
+    t.setAttribute("fill","#c8d2ff");
+    t.setAttribute("font-size","12");
+    t.textContent = c;
+    svg.appendChild(t);
+  });
+}
+
+// ------------------ Data & State ------------------
+let RAW = [];
+let STATE = {
+  from: "", to: "", unit:"", dept:"", machine:"", shift:"",
+  chartType:"line", metric:"energy" // default
+}
+async function loadData(){
+  const res = await fetch("data/sustainability_data.json");
+  RAW = await res.json();
+  initializeFilters();
+  applyFilters();
+}
+
+function initializeFilters(){
+  const units = [...new Set(RAW.map(r=>r.unit))];
+  const depts = [...new Set(RAW.map(r=>r.department))];
+  const machines = [...new Set(RAW.map(r=>r.machine))];
+  const shifts = [...new Set(RAW.map(r=>r.shift))];
+  units.forEach(u=>$('#unit').insertAdjacentHTML('beforeend', `<option>${u}</option>`));
+  depts.forEach(d=>$('#dept').insertAdjacentHTML('beforeend', `<option>${d}</option>`));
+  machines.forEach(m=>$('#machine').insertAdjacentHTML('beforeend', `<option>${m}</option>`));
+  shifts.forEach(s=>$('#shift').insertAdjacentHTML('beforeend', `<option>${s}</option>`));
+  // dates
+  const dates = [...new Set(RAW.map(r=>r.date))].sort();
+  $('#from').value = dates[dates.length-30];
+  $('#to').value = dates[dates.length-1];
+}
+
+function applyFilters(){
+  const from = $('#from').value, to = $('#to').value;
+  const unit = $('#unit').value, dept = $('#dept').value;
+  const machine = $('#machine').value, shift = $('#shift').value;
+  STATE = {...STATE, from, to, unit, dept, machine, shift};
+  let rows = RAW.filter(r=>(!from || r.date>=from) && (!to || r.date<=to));
+  if(unit) rows = rows.filter(r=>r.unit===unit);
+  if(dept) rows = rows.filter(r=>r.department===dept);
+  if(machine) rows = rows.filter(r=>r.machine===machine);
+  if(shift) rows = rows.filter(r=>r.shift===shift);
+
+  // KPIs
+  const sum = (arr,k)=>arr.reduce((a,b)=>a+b[k],0);
+  const energy = sum(rows,'energy_kwh'), water = sum(rows,'water_kl'), waste = sum(rows,'waste_kg'), emissions = sum(rows,'emissions_kgco2e');
+  $('#energyVal').textContent = fmt(energy);
+  $('#waterVal').textContent = fmt(water);
+  $('#wasteVal').textContent = fmt(waste);
+  $('#emissionsVal').textContent = fmt(emissions);
+
+  // status vs historical medians
+  const allEnergy = RAW.map(r=>r.energy_kwh), allWater = RAW.map(r=>r.water_kl), allWaste = RAW.map(r=>r.waste_kg), allEmi = RAW.map(r=>r.emissions_kgco2e);
+  const setStatus = (val, base, el)=>{
+    const med = percentile(base,50)* (rows.length/base.length || 1);
+    const ratio = val/(med || 1);
+    el.textContent = ratio<=1 ? "On Track" : ratio<1.2 ? "Watch" : "High";
+    el.style.background = ratio<=1 ? "#0f3324" : ratio<1.2 ? "#332d0f" : "#3a1414";
+    el.style.borderColor = ratio<=1 ? "#245c41" : ratio<1.2 ? "#6a5d23" : "#7a2a2a";
+  };
+  setStatus(energy, allEnergy, $('#energyStatus'));
+  setStatus(water, allWater, $('#waterStatus'));
+  setStatus(waste, allWaste, $('#wasteStatus'));
+  setStatus(emissions, allEmi, $('#emissionsStatus'));
+
+  // Overall score (simple normalized inverse of totals vs baseline)
+  const base = {e:percentile(allEnergy,50), w:percentile(allWater,50), wa:percentile(allWaste,50), em:percentile(allEmi,50)};
+  const norm = (v,b)=>Math.max(0, Math.min(1, b/(v||1)));
+  const score = Math.round(100*(0.35*norm(energy,base.e) + 0.25*norm(water,base.w) + 0.15*norm(waste,base.wa) + 0.25*norm(emissions,base.em)));
+  $('#overallScore').textContent = score;
+  $('#overallStatus').textContent = score>=80? "Excellent" : score>=60 ? "Good" : score>=40 ? "Watch" : "At Risk";
+  $('#overallStatus').style.background = score>=80? "#0f3324" : score>=60 ? "#0f2a33" : score>=40 ? "#332d0f" : "#3a1414";
+  $('#overallStatus').style.borderColor = score>=60? "#1e4f5c" : score>=40 ? "#6a5d23" : "#7a2a2a";
+
+  // Sparklines (last 30 days)
+  const byDate = {};
+  rows.forEach(r=>{
+    byDate[r.date] ??= {energy:0, water:0, waste:0, emissions:0};
+    byDate[r.date].energy += r.energy_kwh;
+    byDate[r.date].water += r.water_kl;
+    byDate[r.date].waste += r.waste_kg;
+    byDate[r.date].emissions += r.emissions_kgco2e;
+  });
+  const dates = Object.keys(byDate).sort().slice(-30);
+  sparkline($('#overallSpark'), dates.map(d=>byDate[d].energy + byDate[d].water + byDate[d].waste + byDate[d].emissions));
+  sparkline($('#energySpark'), dates.map(d=>byDate[d].energy));
+  sparkline($('#waterSpark'), dates.map(d=>byDate[d].water));
+  sparkline($('#wasteSpark'), dates.map(d=>byDate[d].waste));
+  sparkline($('#emissionsSpark'), dates.map(d=>byDate[d].emissions));
+
+  // Alerts (simple anomaly detection: > 95th percentile day values)
+  const dayAgg = {};
+  rows.forEach(r=>{
+    dayAgg[r.date] ??= {energy:0, water:0, waste:0, emissions:0, items:[]};
+    dayAgg[r.date].energy += r.energy_kwh;
+    dayAgg[r.date].water += r.water_kl;
+    dayAgg[r.date].waste += r.waste_kg;
+    dayAgg[r.date].emissions += r.emissions_kgco2e;
+    dayAgg[r.date].items.push(r);
+  });
+  const energyDaily = Object.values(dayAgg).map(x=>x.energy);
+  const e95 = percentile(energyDaily,95);
+  const alerts = [];
+  Object.entries(dayAgg).forEach(([d,agg])=>{
+    if(agg.energy > e95) alerts.push({severity:"crit", text:`Energy spike on ${d} — ${fmt(agg.energy)} kWh`});
+    if(agg.emissions > percentile(Object.values(dayAgg).map(x=>x.emissions),95)) alerts.push({severity:"warn", text:`High emissions on ${d} — ${fmt(agg.emissions)} kgCO₂e`});
+  });
+  const alertsEl = $('#alerts'); alertsEl.innerHTML = "";
+  alerts.slice(0,6).forEach(a=>{
+    const div=document.createElement('div'); div.className="alert "+(a.severity==="crit"?"crit":""); div.innerHTML=`<strong>${a.severity==="crit"?"Critical":"Warning"}</strong><br>${a.text}`;
+    alertsEl.appendChild(div);
+  });
+
+  // Trend/Comparison chart (by metric)
+  const m = STATE.metric;
+  const lineSeries = [{name:m, values: dates.map((d,i)=>({x:i, y:byDate[d]?.[m]||0}))}];
+  const barCats = Object.entries(['unit','department','shift'].reduce((acc,k)=>{
+    rows.forEach(r=>acc[r[k]]=(acc[r[k]]||0)+r[m==='energy'?'energy_kwh':m==='water'?'water_kl':m==='waste'?'waste_kg':'emissions_kgco2e']);
+    return acc;
+  }, {})).map(([name,value])=>({name,value})).sort((a,b)=>b.value-a.value).slice(0,8);
+  const heatRows = [...new Set(rows.map(r=>r.department))].slice(0,6);
+  const heatCols = [...new Set(rows.map(r=>r.shift))];
+  const matrix = heatRows.map(rr=>heatCols.map(cc=>{
+    const sub = rows.filter(r=>r.department===rr && r.shift===cc);
+    return sub.reduce((a,b)=>a+(b[m==='energy'?'energy_kwh':m==='water'?'water_kl':m==='waste'?'waste_kg':'emissions_kgco2e']),0);
+  }));
+
+  const area = $('#chartArea');
+  if(STATE.chartType==="line") drawLineChart(area, lineSeries);
+  else if(STATE.chartType==="bar") drawBarChart(area, barCats);
+  else drawHeatmap(area, matrix, heatRows, heatCols);
+
+  // Hotspots
+  const byUnit = {};
+  rows.forEach(r=>{
+    const k = r.unit+" • "+r.department+" • "+r.shift;
+    const v = (byUnit[k]||0) + r[m==='energy'?'energy_kwh':m==='water'?'water_kl':m==='waste'?'waste_kg':'emissions_kgco2e'];
+    byUnit[k]=v;
+  });
+  const top = Object.entries(byUnit).map(([name,value])=>({name,value})).sort((a,b)=>b.value-a.value).slice(0,6);
+  const hs = $('#hotspots'); hs.innerHTML="";
+  drawBarChart(hs, top);
+
+  // Goals (simple mock targets: reduce 15% vs baseline)
+  const baselineDays = RAW.filter(r=>r.date < rows[0]?.date).slice(-500);
+  function goal(elBar, elText, total, key){
+    const base = baselineDays.length ? baselineDays.reduce((a,b)=>a+b[key],0) : total*1.2;
+    const target = base*0.85;
+    const progress = Math.max(0, Math.min(100, Math.round(100*((base-total)/(base-target||1)))));
+    elBar.style.width = progress + "%";
+    elText.textContent = `${progress}% towards target`;
+  }
+  goal($('#goalEnergy'), $('#goalEnergyText'), energy, 'energy_kwh');
+  goal($('#goalWater'), $('#goalWaterText'), water, 'water_kl');
+  goal($('#goalWaste'), $('#goalWasteText'), waste, 'waste_kg');
+  goal($('#goalEmissions'), $('#goalEmissionsText'), emissions, 'emissions_kgco2e');
+
+  // Table
+  const T = $('#table'); T.innerHTML="";
+  const head = `<tr><th>Date</th><th>Unit</th><th>Department</th><th>Machine</th><th>Shift</th><th>Energy</th><th>Water</th><th>Waste</th><th>Emissions</th></tr>`;
+  T.insertAdjacentHTML('beforeend', head);
+  rows.slice(-50).reverse().forEach(r=>{
+    T.insertAdjacentHTML('beforeend', `<tr>
+      <td>${r.date}</td><td>${r.unit}</td><td>${r.department}</td><td>${r.machine}</td><td>${r.shift}</td>
+      <td>${fmt(r.energy_kwh)}</td><td>${fmt(r.water_kl)}</td><td>${fmt(r.waste_kg)}</td><td>${fmt(r.emissions_kgco2e)}</td>
+    </tr>`);
+  });
+
+  // Persist filter state
+  localStorage.setItem("SUST_DASH_FILTERS", JSON.stringify({from,to,unit,dept,machine,shift}));
+}
+
+function restoreFilters(){
+  const raw = localStorage.getItem("SUST_DASH_FILTERS");
+  if(!raw) return;
+  try{
+    const F = JSON.parse(raw);
+    if(F.from) $('#from').value = F.from;
+    if(F.to) $('#to').value = F.to;
+    $('#unit').value = F.unit || "";
+    $('#dept').value = F.dept || "";
+    $('#machine').value = F.machine || "";
+    $('#shift').value = F.shift || "";
+  }catch(e){}
+}
+
+// ------------------ Events ------------------
+['from','to','unit','dept','machine','shift'].forEach(id=>{
+  document.addEventListener('change', (e)=>{
+    if(e.target && e.target.id===id) applyFilters();
+  });
+});
+$('#refresh').addEventListener('click', applyFilters);
+$$('.switcher button').forEach(b=>b.addEventListener('click', ()=>{
+  $$('.switcher button').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active'); STATE.chartType = b.dataset.chart; applyFilters();
+}));
+$$('.tile').forEach(t=>t.addEventListener('click', ()=>{
+  const metric = t.dataset.metric;
+  if(metric==="overall"){ console.log("Open: Overall insights"); STATE.metric="energy"; }
+  else { console.log("Open:", metric, "insights"); STATE.metric = metric; }
+  applyFilters();
+}));
+
+// Export CSV of current filtered rows
+function exportCsv(){
+  const from = $('#from').value, to = $('#to').value;
+  const unit = $('#unit').value, dept = $('#dept').value;
+  const machine = $('#machine').value, shift = $('#shift').value;
+  let rows = RAW.filter(r=>(!from || r.date>=from) && (!to || r.date<=to));
+  if(unit) rows = rows.filter(r=>r.unit===unit);
+  if(dept) rows = rows.filter(r=>r.department===dept);
+  if(machine) rows = rows.filter(r=>r.machine===machine);
+  if(shift) rows = rows.filter(r=>r.shift===shift);
+  const header = ["date","unit","department","machine","shift","energy_kwh","water_kl","waste_kg","emissions_kgco2e"];
+  const csv = [header.join(",")].concat(rows.map(r=>header.map(h=>r[h]).join(","))).join("\n");
+  const blob = new Blob([csv], {type:"text/csv"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "filtered_export.csv";
+  a.click();
+}
+$('#exportCsv').addEventListener('click', exportCsv);
+
+window.addEventListener('load', ()=>{
+  restoreFilters();
+  loadData();
+});
+</script>
+</body>
+</html>
